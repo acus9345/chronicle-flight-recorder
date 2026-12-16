@@ -51,7 +51,7 @@ async function runTests() {
     });
     assert.equal(fp1, fp2, 'Fingerprints must match across key reordering and volatile query params');
     passed++;
-    console.log('✓ [1/6] Deterministic request fingerprinting verified');
+    console.log('✓ [1/8] Deterministic request fingerprinting verified');
   }
 
   // Test 2: Secret & PII Scrubbing
@@ -72,7 +72,7 @@ async function runTests() {
     assert.equal(cleanedBody.password, '[REDACTED:len=21]');
     assert.equal(cleanedBody.nested.client_secret, '[REDACTED:len=6]');
     passed++;
-    console.log('✓ [2/6] Header & nested JSON PII/token redaction verified');
+    console.log('✓ [2/8] Header & nested JSON PII/token redaction verified');
   }
 
   // Test 3: Structural JSON Diff & Cassette Drift Comparison
@@ -94,7 +94,7 @@ async function runTests() {
     assert.equal(report.pairedCount, 5);
     assert.ok(report.breakingCount >= 2, 'Should flag 504 timeout and schema type drift as breaking');
     passed++;
-    console.log('✓ [3/6] Recursive JSON AST diff & cassette drift analyzer verified');
+    console.log('✓ [3/8] Recursive JSON AST diff & cassette drift analyzer verified');
   }
 
   // Test 4: Live HTTP Recorder Proxy -> Cassette -> Deterministic Replay Server
@@ -154,7 +154,7 @@ async function runTests() {
 
     await replay.stop();
     passed++;
-    console.log('✓ [4/6] End-to-end Live Recorder Proxy & Deterministic Replay Server verified');
+    console.log('✓ [4/8] End-to-end Live Recorder Proxy & Deterministic Replay Server verified');
   }
 
   // Test 5: Chaos Fault Injection in Replay Server
@@ -172,7 +172,7 @@ async function runTests() {
     assert.equal(res.headers.get('x-chronicle-replay'), 'fault-injected');
     await replay.stop();
     passed++;
-    console.log('✓ [5/6] Chaos fault injection rule engine verified');
+    console.log('✓ [5/8] Chaos fault injection rule engine verified');
   }
 
   // Test 6: Codegen Synthesizer
@@ -198,11 +198,61 @@ async function runTests() {
     assert.ok(curl.includes("curl -i -X POST 'https://api.example.com/v2/checkout'"));
     assert.ok(fetchCode.includes('await fetch("https://api.example.com/v2/checkout"'));
     assert.ok(pwCode.includes("expect(body).toHaveProperty(\"order_id\")"));
+    // Non-JSON body, mixed-case transport headers, and quotes in path
+    const formFrame = {
+      id: 'frm_0002',
+      method: 'POST',
+      path: "/v2/oauth/token?scope='admin'",
+      host: 'https://api.example.com',
+      status: 200,
+      request: {
+        headers: { Host: 'api.example.com', 'Content-Length': '29', 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'grant_type=client_credentials'
+      },
+      response: { headers: {}, body: '{"ok":true}' }
+    };
+    const formFetch = generateFetchSnippet(formFrame);
+    const formPw = generatePlaywrightTest(formFrame);
+    assert.ok(!formFetch.includes('Content-Length') && !formFetch.includes('Host'));
+    assert.ok(formPw.includes('data: "grant_type=client_credentials"'));
+    assert.ok(!formPw.includes('Content-Length') && !formPw.includes('Host'));
+
     passed++;
-    console.log('✓ [6/6] Codegen synthesizer (cURL, Fetch, Playwright) verified');
+    console.log('✓ [6/8] Codegen synthesizer (cURL, Fetch, Playwright) verified');
   }
 
-  console.log(`\nALL ${passed}/6 CHRONICLE TEST SUITES PASSED.`);
+  // Test 7: Repeated query params fingerprinting & camelCase secret scrubbing
+  {
+    const fpA = computeRequestFingerprint({ method: 'GET', url: '/search?tag=b&tag=a' });
+    const fpB = computeRequestFingerprint({ method: 'GET', url: '/search?tag=a&tag=b' });
+    assert.equal(fpA, fpB, 'Repeated query param values must sort deterministically');
+
+    const scrubbed = JSON.parse(
+      scrubBodyPayload(JSON.stringify({ accessToken: 'tok_123456', clientSecret: 'sec_999', publicId: 'pub_1' }))
+    );
+    assert.equal(scrubbed.accessToken, '[REDACTED:len=10]');
+    assert.equal(scrubbed.clientSecret, '[REDACTED:len=7]');
+    assert.equal(scrubbed.publicId, 'pub_1');
+    passed++;
+    console.log('✓ [7/8] Repeated query-param determinism & camelCase secret scrubbing verified');
+  }
+
+  // Test 8: Case-insensitive fault rule method matching
+  {
+    const cassette = new FlightCassette({ title: 'Case Fault Test' });
+    const replay = new ReplayMockServer(cassette, {
+      listenPort: 0,
+      faultRules: [{ name: 'lowercase-method', method: 'post', pathPrefix: '/v1/pay', status: 502 }]
+    });
+    const { port } = await replay.start();
+    const res = await fetch(`http://127.0.0.1:${port}/v1/pay`, { method: 'POST' });
+    assert.equal(res.status, 502);
+    await replay.stop();
+    passed++;
+    console.log('✓ [8/8] Case-insensitive chaos fault rule matching verified');
+  }
+
+  console.log(`\nALL ${passed}/8 CHRONICLE TEST SUITES PASSED.`);
 }
 
 runTests().catch((err) => {

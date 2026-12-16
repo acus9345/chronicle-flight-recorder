@@ -55,8 +55,9 @@ export class ReplayMockServer {
       });
 
       // Check fault injection overrides first
+      const reqMethod = (req.method || 'GET').toUpperCase();
       const fault = this.faultRules.find(
-        (r) => (!r.method || r.method === req.method) && req.url.startsWith(r.pathPrefix || '/')
+        (r) => (!r.method || r.method.toUpperCase() === reqMethod) && req.url.startsWith(r.pathPrefix || '/')
       );
       if (fault) {
         if (fault.delayMs > 0) {
@@ -86,7 +87,7 @@ export class ReplayMockServer {
         this.cursorByFingerprint.set(fp, usedCount + 1);
       } else {
         matchedFrame = this.cassette.frames.find(
-          (f) => f.method === req.method.toUpperCase() && f.path === req.url
+          (f) => (f.method || 'GET').toUpperCase() === reqMethod && f.path === req.url
         );
         matchMode = matchedFrame ? 'method-path-fallback' : 'miss';
       }

@@ -4,12 +4,21 @@
  * regression test assertions (cURL, Node Fetch, Playwright API test, Hurl).
  */
 
+function stripTransportHeaders(rawHeaders = {}) {
+  const out = {};
+  for (const [k, v] of Object.entries(rawHeaders)) {
+    const lower = k.toLowerCase();
+    if (lower === 'content-length' || lower === 'host') continue;
+    out[k] = v;
+  }
+  return out;
+}
+
 export function generateCurlCommand(frame) {
   const url = `${frame.host.replace(/\/$/, '')}${frame.path}`;
   const lines = [`curl -i -X ${frame.method} '${url}'`];
-  const headers = frame.request?.headers || {};
+  const headers = stripTransportHeaders(frame.request?.headers);
   for (const [k, v] of Object.entries(headers)) {
-    if (k.toLowerCase() === 'content-length' || k.toLowerCase() === 'host') continue;
     lines.push(`  -H '${k}: ${String(v).replace(/'/g, "'\\''")}'`);
   }
   if (frame.request?.body) {
@@ -20,16 +29,14 @@ export function generateCurlCommand(frame) {
 
 export function generateFetchSnippet(frame) {
   const url = `${frame.host.replace(/\/$/, '')}${frame.path}`;
-  const headers = { ...(frame.request?.headers || {}) };
-  delete headers['content-length'];
-  delete headers['host'];
+  const headers = stripTransportHeaders(frame.request?.headers);
 
   const opts = {
     method: frame.method,
     headers
   };
   let bodyLine = '';
-  if (frame.request?.body) {
+  if (frame.request?.body && !['GET', 'HEAD'].includes(frame.method.toUpperCase())) {
     bodyLine = `,\n  body: ${JSON.stringify(frame.request.body)}`;
   }
 
@@ -43,9 +50,17 @@ const payload = await res.text();`;
 
 export function generatePlaywrightTest(frame) {
   const methodLower = frame.method.toLowerCase();
-  const headers = { ...(frame.request?.headers || {}) };
-  delete headers['content-length'];
-  delete headers['host'];
+  const headers = stripTransportHeaders(frame.request?.headers);
+
+  let dataOption = '';
+  if (frame.request?.body && !['GET', 'HEAD'].includes(frame.method.toUpperCase())) {
+    try {
+      const parsedReq = JSON.parse(frame.request.body);
+      dataOption = `,\n    data: ${JSON.stringify(parsedReq)}`;
+    } catch {
+      dataOption = `,\n    data: ${JSON.stringify(String(frame.request.body))}`;
+    }
+  }
 
   let topKeys = [];
   try {
@@ -61,11 +76,13 @@ export function generatePlaywrightTest(frame) {
     .map((k) => `  expect(body).toHaveProperty(${JSON.stringify(k)});`)
     .join('\n');
 
+  const testTitle = `Chronicle replay assertion: ${frame.method} ${frame.path} [${frame.id}]`;
+
   return `import { test, expect } from '@playwright/test';
 
-test('Chronicle replay assertion: ${frame.method} ${frame.path} [${frame.id}]', async ({ request }) => {
+test(${JSON.stringify(testTitle)}, async ({ request }) => {
   const res = await request.${methodLower}(${JSON.stringify(frame.path)}, {
-    headers: ${JSON.stringify(headers)}${frame.request?.body ? `,\n    data: ${frame.request.body}` : ''}
+    headers: ${JSON.stringify(headers)}${dataOption}
   });
   expect(res.status()).toBe(${frame.status});
 ${topKeys.length ? `  const body = await res.json();\n${keyAssertions}` : ''}

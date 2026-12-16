@@ -22,14 +22,16 @@ const SENSITIVE_BODY_KEYS = new Set([
   'password',
   'passwd',
   'secret',
-  'client_secret',
-  'access_token',
-  'refresh_token',
-  'api_key',
+  'clientsecret',
+  'accesstoken',
+  'refreshtoken',
   'apikey',
-  'card_number',
+  'cardnumber',
   'cvv',
-  'private_key'
+  'privatekey',
+  'authtoken',
+  'sessiontoken',
+  'idtoken'
 ]);
 
 /**
@@ -41,7 +43,7 @@ export function computeRequestFingerprint({ method = 'GET', url = '/', headers =
   const parsed = new URL(url, 'http://localhost');
   const sortedParams = [...parsed.searchParams.entries()]
     .filter(([k]) => !['_t', 'timestamp', 'nonce', 'request_id'].includes(k.toLowerCase()))
-    .sort(([a], [b]) => a.localeCompare(b))
+    .sort(([ak, av], [bk, bv]) => ak.localeCompare(bk) || av.localeCompare(bv))
     .map(([k, v]) => `${k}=${v}`)
     .join('&');
 
@@ -121,7 +123,7 @@ function scrubJsonNode(node) {
   if (Array.isArray(node)) return node.map(scrubJsonNode);
   const copy = {};
   for (const [k, v] of Object.entries(node)) {
-    if (SENSITIVE_BODY_KEYS.has(k.toLowerCase()) && typeof v === 'string') {
+    if (SENSITIVE_BODY_KEYS.has(k.toLowerCase().replace(/[_-]/g, '')) && typeof v === 'string') {
       copy[k] = `[REDACTED:len=${v.length}]`;
     } else {
       copy[k] = scrubJsonNode(v);

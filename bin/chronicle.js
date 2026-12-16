@@ -102,14 +102,30 @@ async function main() {
     const candCassette = FlightCassette.fromJSON(fs.readFileSync(candFile, 'utf8'));
     const diff = compareCassettes(baseCassette, candCassette);
 
-    console.log(`=== CHRONICLE DRIFT REPORT ===`);
-    console.log(`Baseline : ${diff.baseTitle} (${baseCassette.frames.length} frames)`);
-    console.log(`Candidate: ${diff.candidateTitle} (${candCassette.frames.length} frames)`);
-    console.log(`Paired   : ${diff.pairedCount} | Breaking: ${diff.breakingCount} | Drift: ${diff.driftCount}`);
-    for (const r of diff.reports) {
-      const badge = r.severity.toUpperCase().padEnd(8);
-      const latSign = r.latency.deltaMs >= 0 ? `+${r.latency.deltaMs}ms` : `${r.latency.deltaMs}ms`;
-      console.log(`  [${badge}] ${r.method.padEnd(6)} ${r.path.padEnd(34)} status: ${r.status.before}->${r.status.after} | latency: ${latSign} | body diffs: ${r.responseDiff.changes.length}`);
+    if (flags.json) {
+      console.log(JSON.stringify(diff, null, 2));
+    } else {
+      console.log(`=== CHRONICLE DRIFT REPORT ===`);
+      console.log(`Baseline : ${diff.baseTitle} (${baseCassette.frames.length} frames)`);
+      console.log(`Candidate: ${diff.candidateTitle} (${candCassette.frames.length} frames)`);
+      console.log(`Paired   : ${diff.pairedCount} | Breaking: ${diff.breakingCount} | Drift: ${diff.driftCount}`);
+      for (const r of diff.reports) {
+        const badge = r.severity.toUpperCase().padEnd(8);
+        const latSign = r.latency.deltaMs >= 0 ? `+${r.latency.deltaMs}ms` : `${r.latency.deltaMs}ms`;
+        console.log(`  [${badge}] ${r.method.padEnd(6)} ${r.path.padEnd(34)} status: ${r.status.before}->${r.status.after} | latency: ${latSign} | body diffs: ${r.responseDiff.changes.length}`);
+      }
+      if (diff.unmatchedBaseCount > 0) {
+        console.log(`Unmatched Baseline Frames (${diff.unmatchedBaseCount}):`);
+        for (const f of diff.unmatchedBase) {
+          console.log(`  [REMOVED ] ${f.method.padEnd(6)} ${f.path}`);
+        }
+      }
+      if (diff.unmatchedCandidateCount > 0) {
+        console.log(`Unmatched Candidate Frames (${diff.unmatchedCandidateCount}):`);
+        for (const f of diff.unmatchedCandidate) {
+          console.log(`  [NEW     ] ${f.method.padEnd(6)} ${f.path}`);
+        }
+      }
     }
     if (diff.breakingCount > 0 && flags.strict) {
       process.exit(2);
@@ -146,7 +162,7 @@ function printHelp() {
 Usage:
   chronicle record  --target <url> --port <port> --out <cassette.json>
   chronicle replay  --trace <cassette.json> --port <port> [--simulate-latency]
-  chronicle diff    <base.chronicle.json> <candidate.chronicle.json> [--strict]
+  chronicle diff    <base.chronicle.json> <candidate.chronicle.json> [--strict] [--json]
   chronicle inspect --port <port>
 `);
 }
