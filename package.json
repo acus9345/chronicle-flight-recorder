@@ -1,6 +1,6 @@
 {
   "name": "chronicle-flight-recorder",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Local-first HTTP/WebSocket API Flight Recorder, Time-Travel Replay Proxy, and Structural Drift Inspector",
   "type": "module",
   "bin": {
