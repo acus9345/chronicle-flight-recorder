@@ -123,9 +123,16 @@ export class ReplayMockServer {
       };
       delete headers['content-length'];
       delete headers['transfer-encoding'];
+      for (const [key, value] of Object.entries(headers)) {
+        // The redaction marker holds a "…", which is not allowed in an HTTP header.
+        if (typeof value === 'string') {
+          headers[key] = value.replace(/…/g, '...').replace(/[^\t\x20-\x7e\x80-\xff]/g, '?');
+        }
+      }
 
+      const recordedBody = matchedFrame.response?.body || '';
       res.writeHead(matchedFrame.status, headers);
-      res.end(matchedFrame.response?.body || '');
+      res.end(matchedFrame.response?.bodyEncoding === 'base64' ? Buffer.from(recordedBody, 'base64') : recordedBody);
 
       this.replayLog.push({
         method: req.method,

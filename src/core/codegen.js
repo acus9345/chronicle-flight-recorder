@@ -8,7 +8,7 @@ function stripTransportHeaders(rawHeaders = {}) {
   const out = {};
   for (const [k, v] of Object.entries(rawHeaders)) {
     const lower = k.toLowerCase();
-    if (lower === 'content-length' || lower === 'host') continue;
+    if (lower === 'content-length' || lower === 'host' || lower === 'transfer-encoding') continue;
     out[k] = v;
   }
   return out;
@@ -16,7 +16,7 @@ function stripTransportHeaders(rawHeaders = {}) {
 
 export function generateCurlCommand(frame) {
   const url = `${frame.host.replace(/\/$/, '')}${frame.path}`;
-  const lines = [`curl -i -X ${frame.method} '${url}'`];
+  const lines = [`curl -i -X ${frame.method} '${url.replace(/'/g, "'\\''")}'`];
   const headers = stripTransportHeaders(frame.request?.headers);
   for (const [k, v] of Object.entries(headers)) {
     lines.push(`  -H '${k}: ${String(v).replace(/'/g, "'\\''")}'`);

@@ -186,11 +186,22 @@ export function compareCassettes(baseCassette, candidateCassette) {
   const unmatchedCandidate = [];
   const consumedBaseIds = new Set();
 
+  // Pair every exact fingerprint first, so the looser method+path match can't take a base frame
+  // that belongs to a later candidate. A fingerprint also pairs paths that differ only in
+  // volatile query params.
+  const matches = new Map();
   for (const cand of candidateCassette.frames) {
-    const key = `${cand.method} ${cand.path}`;
-    const bucket = baseByKey.get(key) || [];
-    const match = bucket.find((b) => !consumedBaseIds.has(b.id) && b.fingerprint === cand.fingerprint)
-      || bucket.find((b) => !consumedBaseIds.has(b.id));
+    const match = cand.fingerprint
+      && baseCassette.frames.find((b) => !consumedBaseIds.has(b.id) && b.fingerprint === cand.fingerprint);
+    if (match) {
+      consumedBaseIds.add(match.id);
+      matches.set(cand, match);
+    }
+  }
+
+  for (const cand of candidateCassette.frames) {
+    const bucket = baseByKey.get(`${cand.method} ${cand.path}`) || [];
+    const match = matches.get(cand) || bucket.find((b) => !consumedBaseIds.has(b.id));
 
     if (match) {
       consumedBaseIds.add(match.id);

@@ -35,12 +35,20 @@ const SENSITIVE_BODY_KEYS = new Set([
 ]);
 
 /**
+ * Resolves a request target against an origin. A plain `new URL(target, base)` reads
+ * `//name/path` as another host, so a leading double slash is kept inside the path.
+ */
+export function resolveRequestUrl(target, base) {
+  return new URL(/^\/[/\\]/.test(target) ? `/.${target}` : target, base);
+}
+
+/**
  * Computes a deterministic SHA-256 fingerprint for an HTTP or WebSocket request
  * so replayed requests can be matched accurately regardless of header ordering
  * or ephemeral timestamps.
  */
 export function computeRequestFingerprint({ method = 'GET', url = '/', headers = {}, body = '' }) {
-  const parsed = new URL(url, 'http://localhost');
+  const parsed = resolveRequestUrl(url, 'http://localhost');
   const sortedParams = [...parsed.searchParams.entries()]
     .filter(([k]) => !['_t', 'timestamp', 'nonce', 'request_id'].includes(k.toLowerCase()))
     .sort(([ak, av], [bk, bv]) => ak.localeCompare(bk) || av.localeCompare(bv))
@@ -110,26 +118,48 @@ export function scrubHeaders(headers = {}, { redact = true } = {}) {
 export function scrubBodyPayload(rawBody, { redact = true } = {}) {
   if (!redact || !rawBody || typeof rawBody !== 'string') return rawBody;
   try {
-    const parsed = JSON.parse(rawBody);
-    const cleaned = scrubJsonNode(parsed);
-    return JSON.stringify(cleaned);
+    JSON.parse(rawBody);
   } catch {
     return rawBody;
   }
+  // Edit the text in place: a parse and re-serialize round trip would change integers above 2^53
+  // and the original formatting, and the replay server would then serve different data.
+  let out = '';
+  let copied = 0;
+  let pos = rawBody.indexOf('"');
+  while (pos !== -1) {
+    const keyEnd = jsonStringEnd(rawBody, pos);
+    const valueStart = jsonValueStart(rawBody, keyEnd);
+    let next = keyEnd;
+    if (valueStart !== -1 && rawBody[valueStart] === '"') {
+      next = jsonStringEnd(rawBody, valueStart);
+      const key = JSON.parse(rawBody.slice(pos, keyEnd));
+      if (SENSITIVE_BODY_KEYS.has(key.toLowerCase().replace(/[_-]/g, ''))) {
+        const { length } = JSON.parse(rawBody.slice(valueStart, next));
+        out += `${rawBody.slice(copied, valueStart)}"[REDACTED:len=${length}]"`;
+        copied = next;
+      }
+    }
+    pos = rawBody.indexOf('"', next);
+  }
+  return out + rawBody.slice(copied);
 }
 
-function scrubJsonNode(node) {
-  if (node === null || typeof node !== 'object') return node;
-  if (Array.isArray(node)) return node.map(scrubJsonNode);
-  const copy = {};
-  for (const [k, v] of Object.entries(node)) {
-    if (SENSITIVE_BODY_KEYS.has(k.toLowerCase().replace(/[_-]/g, '')) && typeof v === 'string') {
-      copy[k] = `[REDACTED:len=${v.length}]`;
-    } else {
-      copy[k] = scrubJsonNode(v);
-    }
-  }
-  return copy;
+/** Index just past the JSON string that opens at `start` (the text is known to be valid JSON). */
+function jsonStringEnd(text, start) {
+  let i = start + 1;
+  while (text[i] !== '"') i += text[i] === '\\' ? 2 : 1;
+  return i + 1;
+}
+
+/** Index of the value after the colon, or -1 when the string before it was not a key. */
+function jsonValueStart(text, start) {
+  let i = start;
+  while (/\s/.test(text[i] ?? '')) i++;
+  if (text[i] !== ':') return -1;
+  i++;
+  while (/\s/.test(text[i])) i++;
+  return i;
 }
 
 /**
@@ -176,7 +206,8 @@ export class FlightCassette {
     });
 
     const reqBytes = Buffer.byteLength(reqBody || '', 'utf8');
-    const resBytes = Buffer.byteLength(resBody || '', 'utf8');
+    const resIsBase64 = frameInput.response?.bodyEncoding === 'base64';
+    const resBytes = Buffer.byteLength(resBody || '', resIsBase64 ? 'base64' : 'utf8');
 
     const frame = {
       id: frameInput.id || `frm_${String(seq).padStart(4, '0')}`,
@@ -198,6 +229,7 @@ export class FlightCassette {
       response: {
         headers: resHeaders,
         body: resBody,
+        ...(resIsBase64 ? { bodyEncoding: 'base64' } : {}),
         sizeBytes: resBytes
       },
       wsFrames: Array.isArray(frameInput.wsFrames) ? frameInput.wsFrames : [],

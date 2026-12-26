@@ -7,8 +7,45 @@
 
 import http from 'node:http';
 import https from 'node:https';
+import zlib from 'node:zlib';
 import { performance } from 'node:perf_hooks';
-import { FlightCassette } from '../core/cassette.js';
+import { FlightCassette, resolveRequestUrl } from '../core/cassette.js';
+
+const DECODERS = {
+  gzip: zlib.gunzipSync,
+  'x-gzip': zlib.gunzipSync,
+  deflate: (buf) => ((buf[0] & 0x0f) === 8 ? zlib.inflateSync(buf) : zlib.inflateRawSync(buf)),
+  br: zlib.brotliDecompressSync,
+  zstd: zlib.zstdDecompressSync
+};
+
+/**
+ * Turns the raw response bytes into what a cassette can hold: compressed bodies are stored
+ * decoded (so they can be read, scrubbed and diffed) without their encoding headers, and bytes
+ * that are not UTF-8 text are stored as base64 so the replay server can serve them unchanged.
+ */
+function toRecordedResponse(rawHeaders, rawBuffer) {
+  let headers = rawHeaders;
+  let buffer = rawBuffer;
+  const encodings = String(rawHeaders['content-encoding'] || '')
+    .split(',')
+    .map((e) => e.trim().toLowerCase())
+    .filter((e) => e && e !== 'identity');
+  if (buffer.length > 0 && encodings.length > 0) {
+    try {
+      for (const encoding of encodings.reverse()) buffer = DECODERS[encoding](buffer);
+      headers = { ...rawHeaders };
+      delete headers['content-encoding'];
+      delete headers['content-length'];
+    } catch {
+      buffer = rawBuffer; // unknown encoding or a truncated body: keep the bytes as received
+    }
+  }
+  const text = buffer.toString('utf8');
+  return Buffer.from(text, 'utf8').equals(buffer)
+    ? { headers, body: text }
+    : { headers, body: buffer.toString('base64'), bodyEncoding: 'base64' };
+}
 
 export class RecorderProxyServer {
   constructor({
@@ -80,8 +117,16 @@ export class RecorderProxyServer {
 
     clientReq.on('data', (chunk) => reqChunks.push(chunk));
     clientReq.on('end', () => {
-      const reqBody = Buffer.concat(reqChunks).toString('utf8');
-      const upstreamUrl = new URL(clientReq.url, this.targetUrl);
+      const reqBuffer = Buffer.concat(reqChunks);
+      const reqBody = reqBuffer.toString('utf8');
+      let upstreamUrl;
+      try {
+        upstreamUrl = resolveRequestUrl(clientReq.url, this.targetUrl);
+      } catch {
+        clientRes.writeHead(400, { 'content-type': 'application/json' });
+        clientRes.end(JSON.stringify({ error: 'INVALID_REQUEST_URL', url: clientReq.url }));
+        return;
+      }
       const isHttps = upstreamUrl.protocol === 'https:';
       const transport = isHttps ? https : http;
 
@@ -107,9 +152,11 @@ export class RecorderProxyServer {
             clientRes.write(chunk);
           });
 
-          proxyRes.on('end', () => {
+          let settled = false;
+          const finish = (complete) => {
+            if (settled) return;
+            settled = true;
             const tEnd = performance.now();
-            const resBody = Buffer.concat(resChunks).toString('utf8');
             const tcpMs = Math.max(0.2, Math.round((tConnect - tSocket) * 100) / 100);
             const ttfbMs = Math.max(0.5, Math.round((tFirstByte - Math.max(tConnect, t0)) * 100) / 100);
             const transferMs = Math.max(0.2, Math.round((tEnd - tFirstByte) * 100) / 100);
@@ -134,15 +181,17 @@ export class RecorderProxyServer {
                 headers: clientReq.headers,
                 body: reqBody
               },
-              response: {
-                headers: proxyRes.headers,
-                body: resBody
-              }
+              response: toRecordedResponse(proxyRes.headers, Buffer.concat(resChunks)),
+              tags: complete ? [] : ['proxy-error']
             });
 
             this.#broadcastFrame(frame);
-            clientRes.end();
-          });
+            // Upstream broke off mid-response: break off too, so the client can tell.
+            if (complete) clientRes.end();
+            else clientRes.destroy();
+          };
+          proxyRes.on('end', () => finish(true));
+          proxyRes.on('error', () => finish(false));
         }
       );
 
@@ -154,6 +203,8 @@ export class RecorderProxyServer {
       });
 
       proxyReq.on('error', (err) => {
+        // Headers already went out: the response's own error handler ends this exchange.
+        if (clientRes.headersSent) return;
         const tEnd = performance.now();
         const errPayload = JSON.stringify({
           error: 'UPSTREAM_UNREACHABLE',
@@ -192,7 +243,7 @@ export class RecorderProxyServer {
         clientRes.end(errPayload);
       });
 
-      if (reqBody) proxyReq.write(reqBody);
+      if (reqBuffer.length > 0) proxyReq.write(reqBuffer);
       proxyReq.end();
     });
   }

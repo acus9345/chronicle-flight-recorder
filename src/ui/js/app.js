@@ -173,9 +173,11 @@
     };
   }
 
-  function toHexDump(str) {
+  function toHexDump(str, isBase64 = false) {
     if (!str) return '00000000  [EMPTY PAYLOAD]';
-    const bytes = new TextEncoder().encode(str);
+    const bytes = isBase64
+      ? Uint8Array.from(atob(str), (c) => c.charCodeAt(0))
+      : new TextEncoder().encode(str);
     const lines = [];
     for (let offset = 0; offset < bytes.length; offset += 16) {
       const slice = bytes.slice(offset, offset + 16);
@@ -323,7 +325,7 @@
     const selEl = document.getElementById('cassette-select');
     if (selEl) {
       selEl.innerHTML = state.cassettes
-        .map((c, idx) => `<option value="${idx}" ${idx === state.activeCassetteIdx ? 'selected' : ''}>[${c.environment}] ${c.title}</option>`)
+        .map((c, idx) => `<option value="${idx}" ${idx === state.activeCassetteIdx ? 'selected' : ''}>[${escapeHtml(c.environment)}] ${escapeHtml(c.title)}</option>`)
         .join('');
     }
 
@@ -378,7 +380,7 @@
             <td style="width:46px;color:var(--text-muted)">#${String(f.seq).padStart(2, '0')}</td>
             <td style="width:62px"><span class="method-tag method-${f.method}">${f.method}</span></td>
             <td style="width:54px"><span class="status-tag ${statusClass}">${f.status}</span></td>
-            <td title="${f.path}" class="selectable">${escapeHtml(f.path)}</td>
+            <td title="${escapeHtml(f.path)}" class="selectable">${escapeHtml(f.path)}</td>
             <td style="width:68px;text-align:right;color:${f.durationMs > 300 ? '#f59f00' : 'var(--text-primary)'}">${f.durationMs.toFixed(1)}ms</td>
             <td style="width:64px;text-align:right;color:var(--text-secondary)">${formatBytes((f.request?.sizeBytes || 0) + (f.response?.sizeBytes || 0))}</td>
             <td style="width:110px">
@@ -566,7 +568,7 @@
     }
 
     if (state.activeTab === 'hex') {
-      const hexDump = toHexDump(frame.response?.body || '');
+      const hexDump = toHexDump(frame.response?.body || '', frame.response?.bodyEncoding === 'base64');
       bodyEl.innerHTML = `
         <div style="margin-bottom:6px;color:var(--text-secondary)">RESPONSE WIRE PAYLOAD — HEX / ASCII DUMP (${frame.response?.sizeBytes || 0} BYTES)</div>
         <pre class="code-block selectable">${escapeHtml(hexDump)}</pre>
@@ -647,12 +649,13 @@
 
   function buildCurlSnippet(frame) {
     const url = `${frame.host.replace(/\/$/, '')}${frame.path}`;
-    const lines = [`curl -i -X ${frame.method} '${url}'`];
+    const quote = (s) => `'${String(s).replace(/'/g, "'\\''")}'`;
+    const lines = [`curl -i -X ${frame.method} ${quote(url)}`];
     for (const [k, v] of Object.entries(frame.request?.headers || {})) {
-      lines.push(`  -H '${k}: ${v}'`);
+      lines.push(`  -H ${quote(`${k}: ${v}`)}`);
     }
     if (frame.request?.body) {
-      lines.push(`  --data-raw '${frame.request.body}'`);
+      lines.push(`  --data-raw ${quote(frame.request.body)}`);
     }
     return lines.join(' \\\n');
   }

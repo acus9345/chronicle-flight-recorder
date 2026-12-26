@@ -19,6 +19,9 @@ import { ReplayMockServer } from '../src/proxy/replay-server.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
+// Flags that take no value, so they never swallow the file name after them.
+const BOOLEAN_FLAGS = new Set(['help', 'json', 'strict', 'simulate-latency']);
+
 function parseArgs(argv) {
   const positional = [];
   const flags = {};
@@ -27,7 +30,7 @@ function parseArgs(argv) {
     if (arg.startsWith('--')) {
       const key = arg.slice(2);
       const next = argv[i + 1];
-      if (!next || next.startsWith('--')) {
+      if (BOOLEAN_FLAGS.has(key) || !next || next.startsWith('--')) {
         flags[key] = true;
       } else {
         flags[key] = next;
@@ -140,7 +143,7 @@ async function main() {
       const cleanPath = req.url.split('?')[0];
       const rel = cleanPath === '/' ? 'index.html' : cleanPath.slice(1);
       const filePath = path.join(uiDir, rel);
-      if (!filePath.startsWith(uiDir) || !fs.existsSync(filePath)) {
+      if (!filePath.startsWith(uiDir) || !fs.statSync(filePath, { throwIfNoEntry: false })?.isFile()) {
         res.writeHead(404);
         res.end('Not found');
         return;
