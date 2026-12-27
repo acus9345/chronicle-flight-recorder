@@ -59,6 +59,7 @@ npm start
 
 # 4. Record live traffic from any local or remote backend into a Flight Cassette
 node ./bin/chronicle.js record --target http://127.0.0.1:8080 --port 4900 --out ./my-trace.chronicle.json
+#    The running recording is at /__chronicle/cassette and /__chronicle/stream, readable only by pages and tools on this computer
 
 # 5. Replay a recorded cassette deterministically (offline mock server)
 node ./bin/chronicle.js replay --trace ./traces/incident-checkout-timeout.chronicle.json --port 4901 --simulate-latency

@@ -47,6 +47,36 @@ function toRecordedResponse(rawHeaders, rawBuffer) {
     : { headers, body: buffer.toString('base64'), bodyEncoding: 'base64' };
 }
 
+/** Hosts that only reach this computer: localhost, *.localhost, 127.x.x.x, [::1], and the reserved *.test. */
+const LOCAL_HOST = /^(?:(?:.+\.)?localhost|.+\.test|127(?:\.\d{1,3}){3}|\[::1\])$/i;
+
+/**
+ * Whether a control endpoint may answer this request. A website can send requests to a local server, and with
+ * DNS rebinding even under its own host name, so only pages served from this computer (any port) are let in.
+ * Tools such as curl send no Origin. An allowed page gets the CORS header it needs to read the answer.
+ */
+function allowLocalRequest(
+  req,
+  res,
+  boundHost
+) {
+  const host = req.headers.host ?? '';
+  const onLoopback = LOCAL_HOST.test(boundHost) || boundHost === '::1';
+  if (onLoopback && host !== '' && !LOCAL_HOST.test(host.replace(/:\d+$/, ''))) return false;
+  const origin = req.headers.origin;
+  if (origin === undefined) return true;
+  let page;
+  try {
+    page = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (!LOCAL_HOST.test(page.hostname) && page.host !== host) return false;
+  res.setHeader('access-control-allow-origin', origin);
+  res.setHeader('vary', 'Origin');
+  return true;
+}
+
 export class RecorderProxyServer {
   constructor({
     targetUrl = 'http://127.0.0.1:8080',
@@ -88,12 +118,16 @@ export class RecorderProxyServer {
 
   #handleRequest(clientReq, clientRes) {
     // Internal Chronicle control endpoints
+    if (/^\/__chronicle\/(?:stream|cassette)$/.test(clientReq.url) && !allowLocalRequest(clientReq, clientRes, '127.0.0.1')) {
+      clientRes.writeHead(403, { 'content-type': 'application/json; charset=utf-8' });
+      clientRes.end(JSON.stringify({ error: 'Only pages on this computer can read the recording' }));
+      return;
+    }
     if (clientReq.url === '/__chronicle/stream') {
       clientRes.writeHead(200, {
         'content-type': 'text/event-stream',
         'cache-control': 'no-cache',
-        connection: 'keep-alive',
-        'access-control-allow-origin': '*'
+        connection: 'keep-alive'
       });
       clientRes.write(`event: init\ndata: ${JSON.stringify(this.cassette.toJSON())}\n\n`);
       this.sseClients.add(clientRes);
@@ -104,8 +138,7 @@ export class RecorderProxyServer {
     if (clientReq.url === '/__chronicle/cassette') {
       const payload = JSON.stringify(this.cassette.toJSON(), null, 2);
       clientRes.writeHead(200, {
-        'content-type': 'application/json; charset=utf-8',
-        'access-control-allow-origin': '*'
+        'content-type': 'application/json; charset=utf-8'
       });
       clientRes.end(payload);
       return;

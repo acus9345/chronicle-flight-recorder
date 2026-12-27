@@ -430,7 +430,31 @@ async function runTests() {
     console.log('✓ [13/13] Shell and HTML escaping of recorded values verified');
   }
 
-  console.log(`\nALL ${passed}/13 CHRONICLE TEST SUITES PASSED.`);
+  // 14. The recording is only readable from this computer
+  {
+    const { RecorderProxyServer } = await import('../src/proxy/recorder-proxy.js');
+    const recorder = new RecorderProxyServer({ targetUrl: 'http://127.0.0.1:9' });
+    const { port } = await recorder.start();
+    const get = (headers) => new Promise((resolve, reject) => {
+      http.get({ host: '127.0.0.1', port, path: '/__chronicle/cassette', headers }, (res) => {
+        res.resume();
+        res.on('end', () => resolve([res.statusCode, res.headers['access-control-allow-origin']]));
+      }).on('error', reject);
+    });
+    try {
+      assert.deepStrictEqual(await get({}), [200, undefined]);
+      assert.deepStrictEqual(await get({ origin: 'http://localhost:5173' }), [200, 'http://localhost:5173']);
+      assert.deepStrictEqual(await get({ origin: 'https://evil.example' }), [403, undefined]);
+      assert.deepStrictEqual(await get({ origin: 'null' }), [403, undefined]);
+      assert.deepStrictEqual(await get({ host: `evil.example:${port}` }), [403, undefined]);
+    } finally {
+      await recorder.stop();
+    }
+    passed++;
+    console.log('✓ [14/14] Control endpoints refuse other websites');
+  }
+
+  console.log(`\nALL ${passed}/14 CHRONICLE TEST SUITES PASSED.`);
 }
 
 runTests().catch((err) => {
